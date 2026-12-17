@@ -1,0 +1,52 @@
+name: Build Sonic 2 recomp (Linux)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      # Your PRIVATE repository, with the ROM stored as rom/sonic2.bin
+      - name: Check out this repository
+        uses: actions/checkout@v4
+
+      - name: Check out the recomp project and its engine
+        uses: actions/checkout@v4
+        with:
+          repository: mstan/SonicTheHedgehog2Recomp
+          path: recomp
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libsdl2-dev libgl1-mesa-dev
+
+      - name: Copy the ROM
+        run: |
+          if [ ! -f rom/sonic2.bin ]; then
+            echo "::error::Missing file rom/sonic2.bin"
+            exit 1
+          fi
+          mkdir -p recomp/game
+          cp rom/sonic2.bin recomp/game/sonic2.bin
+
+      - name: Configure
+        run: cmake -S recomp -B recomp/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build recomp/build --target SonicTheHedgehog2Recomp --parallel
+
+      - name: Upload the binary and the generated C code
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonic2-linux
+          path: |
+            recomp/build/SonicTheHedgehog2Recomp
+            recomp/build/generated/sonic2/
+          if-no-files-found: error
+          retention-days: 7
