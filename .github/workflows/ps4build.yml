@@ -1,0 +1,114 @@
+name: Build Sonic 2 PS4 (OpenOrbis)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OO_REPO: OpenOrbis/OpenOrbis-PS4-Toolchain
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@v4
+
+      - name: Check out the recomp project and its engine
+        uses: actions/checkout@v4
+        with:
+          repository: mstan/SonicTheHedgehog2Recomp
+          path: recomp
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libsdl2-dev libgl1-mesa-dev clang lld
+
+      - name: Copy the ROM
+        run: |
+          if [ ! -f rom/sonic2.bin ]; then
+            echo "::error::Missing file rom/sonic2.bin"
+            exit 1
+          fi
+          expected="8bca5dcef1af3e00098666fd892dc1c2a76333f9"
+          actual=$(sha1sum rom/sonic2.bin | cut -d' ' -f1)
+          echo "ROM SHA-1: $actual"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Wrong ROM. Expected Sonic 2 REV01 with SHA-1 $expected"
+            exit 1
+          fi
+          mkdir -p recomp/game
+          cp rom/sonic2.bin recomp/game/sonic2.bin
+
+      - name: Configure
+        run: cmake -S recomp -B recomp/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build and generate C
+        run: cmake --build recomp/build --target SonicTheHedgehog2Recomp --parallel
+
+      - name: Install OpenOrbis toolchain
+        run: |
+          mkdir -p oo-dl oo-ex
+          for name in $(gh release view --repo "$OO_REPO" --json assets --jq '.assets[].name'); do
+            case "$name" in
+              *sample*) continue ;;
+              *.zip|*.tar.gz|*.tgz) gh release download --repo "$OO_REPO" --pattern "$name" --dir oo-dl ;;
+            esac
+          done
+          for f in oo-dl/*; do
+            case "$f" in
+              *.zip) unzip -q -o "$f" -d oo-ex ;;
+              *) tar -xzf "$f" -C oo-ex ;;
+            esac
+          done
+          fself=$(find oo-ex -type f -name create-fself -ipath '*linux*' | head -n 1)
+          if [ -z "$fself" ]; then
+            find oo-ex -maxdepth 4 | head -60
+            echo "::error::create-fself not found in the OpenOrbis release assets"
+            exit 1
+          fi
+          root=$(dirname "$(dirname "$(dirname "$fself")")")
+          mv "$root" "$RUNNER_TEMP/ps4tc"
+          chmod +x "$RUNNER_TEMP"/ps4tc/bin/linux/* || true
+          if [ ! -f "$RUNNER_TEMP/ps4tc/link.x" ]; then
+            echo "::error::link.x missing in the toolchain"
+            exit 1
+          fi
+          echo "OO_PS4_TOOLCHAIN=$RUNNER_TEMP/ps4tc" >> "$GITHUB_ENV"
+
+      - name: Compile generated C for PS4
+        run: |
+          mkdir -p ps4obj
+          : > ps4obj/errors.log
+          : > ps4obj/failed.txt
+          gen=recomp/build/generated/sonic2
+          eng=recomp/segagenesisrecomp
+          run=$eng/runner
+          while IFS= read -r src; do
+            obj=ps4obj/$(basename "$src" .c).o
+            clang -target x86_64-pc-freebsd12-elf -std=gnu11 -O2 -fPIC -funwind-tables \
+              -DINCLUDE_GENERATED_CODE=1 -DENABLE_RECOMPILED_CODE=1 -DOWN_BACKEND=1 \
+              -isysroot "$OO_PS4_TOOLCHAIN" -isystem "$OO_PS4_TOOLCHAIN/include" \
+              -I"$gen" -Irecomp/game -I"$run" -I"$run/include" -I"$run/video" -I"$run/audio" \
+              -I"$run/external/ymfm/src" -I"$run/external/superzazu" -I"$run/external/clowncommon" \
+              -I"$eng/recompiler/src" -c "$src" -o "$obj" 2>>ps4obj/errors.log \
+              || echo "$src" >> ps4obj/failed.txt
+          done < <(find "$gen" -name '*.c' | sort)
+          echo "objects: $(ls ps4obj/*.o 2>/dev/null | wc -l)"
+          echo "failed: $(wc -l < ps4obj/failed.txt)"
+          test ! -s ps4obj/failed.txt
+
+      - name: Upload objects and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonic2-ps4-objects
+          path: ps4obj/
+          if-no-files-found: warn
+          retention-days: 7
