@@ -47,7 +47,7 @@ jobs:
           cp rom/sonic2.bin recomp/game/sonic2.bin
 
       - name: Configure
-        run: cmake -S recomp -B recomp/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S recomp -B recomp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGENESIS_BUILD_PROFILE=release
 
       - name: Build and generate C
         run: cmake --build recomp/build --target SonicTheHedgehog2Recomp --parallel
