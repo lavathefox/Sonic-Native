@@ -10,7 +10,6 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      # Your PRIVATE repository, with the ROM stored as rom/sonic2.bin
       - name: Check out this repository
         uses: actions/checkout@v4
 
@@ -30,6 +29,16 @@ jobs:
         run: |
           if [ ! -f rom/sonic2.bin ]; then
             echo "::error::Missing file rom/sonic2.bin"
+            exit 1
+          fi
+          # Expected: Sonic 2 (World) REV01, unmodified
+          expected="8bca5dcef1af3e00098666fd892dc1c2a76333f9"
+          size=$(stat -c %s rom/sonic2.bin)
+          actual=$(sha1sum rom/sonic2.bin | cut -d' ' -f1)
+          echo "ROM size: $size bytes (expected 1048576)"
+          echo "ROM SHA-1: $actual"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Wrong ROM. Expected Sonic 2 REV01 with SHA-1 $expected"
             exit 1
           fi
           mkdir -p recomp/game
